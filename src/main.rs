@@ -8,6 +8,8 @@ use axum::{
     routing::{get, post},
     Router,
 };
+
+
 use serde::Serialize;
 use std::{
     net::SocketAddr,
@@ -59,9 +61,12 @@ async fn main() {
     );
 
     let app = Router::new()
+
+    .route("/api/system", get(tweaks::get_system_telemetry))
     .route("/api/ecosystem/ports", get(ecosystem::get_ecosystem_ports))
         .route("/api/processes", get(termux::list_processes))
         .route("/api/process/:action/:name", post(termux::process_action))
+       .route("/api/icons/:filename", get(tweaks::get_local_icon))
         .route("/api/pm2/save", post(termux::pm2_save))
         .route(
             "/api/ecosystem",

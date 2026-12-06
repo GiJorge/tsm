@@ -8,6 +8,7 @@ import TweaksTab from "./components/TweaksTab.vue";
 import ScriptTab from "./components/ScriptTab.vue";
 import ToastContainer from "./components/ToastContainer.vue";
 
+const tailscaleUp = ref(false);
 const toasts = ref([]);
 let toastId = 0;
 const activeTab = ref("processes");
@@ -97,6 +98,22 @@ function applyPortsToProcesses() {
 }
 
 
+
+async function fetchSystemTelemetry() {
+  try {
+    const res = await fetch(`${apiBase}/api/system`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (typeof data.cpu_load === "string") cpuLoad.value = data.cpu_load;
+    if (typeof data.ram_usage === "string") ramUsage.value = data.ram_usage;
+    if (typeof data.is_root === "boolean") {
+      rootStatus.value = data.is_root ? "UID 0 (su)" : "Termux User";
+    }
+    if (typeof data.tailscale_up === "boolean") {
+      tailscaleUp.value = data.tailscale_up;
+    }
+  } catch (_) {}
+}
 function normalizeProcess(item, index) {
   const env = item.pm2_env || {};
   const monit = item.monit || {};
@@ -113,21 +130,21 @@ function normalizeProcess(item, index) {
   const memMb = memBytes > 0 ? `${(memBytes / (1024 * 1024)).toFixed(1)} MB` : item.memory || "0 MB";
   const cpuVal = typeof monit.cpu === "number" ? `${monit.cpu}%` : item.cpu || "0%";
 
-return {
-  id: item.pm_id ?? item.id ?? index,
-  pm_id: item.pm_id ?? index,
-  name: procName,
-  port: servicePorts.value[procName] ?? null,
-  type: item.type || "PM2",
-  status,
-  pid: item.pid ?? env.axm_pid ?? null,
-  cpu: cpuVal,
-  memory: memMb,
-  uptime: item.uptime || (env.pm_uptime ? "Active" : "0s"),
-  restarts: env.restart_time ?? item.restarts ?? 0,
-};
+  return {
+    id: item.pm_id ?? item.id ?? index,
+    pm_id: item.pm_id ?? index,
+    name: procName,
+    port: servicePorts.value[procName] ?? null,
+    icon: item.icon ?? env.icon ?? null,
+    type: item.type || "PM2",
+    status,
+    pid: item.pid ?? env.axm_pid ?? null,
+    cpu: cpuVal,
+    memory: memMb,
+    uptime: item.uptime || (env.pm_uptime ? "Active" : "0s"),
+    restarts: env.restart_time ?? item.restarts ?? 0,
+  };
 }
-
 
 async function fetchEcosystemPorts() {
   try {
@@ -326,12 +343,12 @@ onMounted(() => {
 
 onMounted(async () => {
   await fetchEcosystemPorts();
-  await fetchProcesses();
+  await Promise.all([fetchProcesses(), fetchSystemTelemetry()]);
   fetchEcosystem();
   connectWebSocket();
   pollTimer = setInterval(async () => {
     await fetchEcosystemPorts();
-    await fetchProcesses();
+    await Promise.all([fetchProcesses(), fetchSystemTelemetry()]);
   }, 8000);
 });
 </script>
@@ -348,6 +365,7 @@ onMounted(async () => {
       :rootStatus="rootStatus"
       :phantomKillerDisabled="phantomKillerDisabled"
       :wsConnected="wsConnected"
+      :tailscaleUp="tailscaleUp"
       :loading="loading"
       @refresh="fetchProcesses"
       @save="savePm2Dump"

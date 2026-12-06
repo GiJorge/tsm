@@ -25,6 +25,7 @@ defineProps({
   phantomKillerDisabled: Boolean,
   wsConnected: Boolean,
   loading: Boolean,
+  tailscaleUp: Boolean,
 });
 
 defineEmits(["update:activeTab", "refresh", "save"]);
@@ -70,7 +71,21 @@ defineEmits(["update:activeTab", "refresh", "save"]);
           <Shield class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           <span class="font-mono text-emerald-300">{{ rootStatus }}</span>
         </div>
-
+<div
+  class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border"
+  :class="
+    tailscaleUp
+      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+      : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+  "
+>
+  <span
+    class="w-2 h-2 rounded-full shrink-0"
+    :class="tailscaleUp ? 'bg-emerald-400' : 'bg-amber-400'"
+  />
+  <span class="text-slate-400">Tailscale:</span>
+  <span class="font-mono font-medium">{{ tailscaleUp ? "Up" : "Down" }}</span>
+</div>
         <button
           @click="$emit('update:activeTab', 'tweaks')"
           class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-800 transition cursor-pointer"
