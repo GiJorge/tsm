@@ -1,54 +1,68 @@
 <script setup>
-import { Terminal } from "lucide-vue-next";
+import { computed } from "vue";
 
-defineProps({
-  logs: Array,
-  signalInput: String,
+const props = defineProps({
+  logs: { type: Array, default: () => [] },
+  serviceLogs: { type: Array, default: () => [] },
+  logViewMode: { type: String, default: "live" },
+  selectedServiceLog: { type: String, default: "" },
+  serviceLogFiles: { type: Array, default: () => [] },
+  selectedLogFile: { type: String, default: "" },
+  signalInput: { type: String, default: "" },
 });
 
-defineEmits(["update:signalInput", "sendCommand", "clearLogs", "reconnect"]);
+defineEmits([
+  "update:signalInput",
+  "sendCommand",
+  "clearLogs",
+  "reconnect",
+  "switchToLive",
+  "selectLogFile",
+]);
+
+const displayedLogs = computed(() =>
+  props.logViewMode === "service" ? props.serviceLogs : props.logs
+);
 </script>
 
 <template>
-  <section class="rounded-2xl border border-slate-800/90 bg-[#0d1322] overflow-hidden shadow-xl">
-    <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-800 bg-[#10182b]">
-      <div class="flex items-center gap-2 text-xs font-mono text-slate-300">
-        <Terminal class="w-4 h-4 text-orange-400 shrink-0" />
-        <span>pm2 logs --raw</span>
+  <div class="space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2 text-xs font-mono">
+        <span class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200">
+          {{ logViewMode === "service" ? `Service: ${selectedServiceLog}` : "Live Stream (pm2 logs --raw)" }}
+        </span>
+        <select
+          v-if="logViewMode === 'service' && serviceLogFiles.length"
+          :value="selectedLogFile"
+          @change="$emit('selectLogFile', $event.target.value)"
+          class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-xs font-mono"
+        >
+          <option v-for="file in serviceLogFiles" :key="file" :value="file">
+            {{ file }}
+          </option>
+        </select>
       </div>
+
       <div class="flex items-center gap-2">
         <button
-          @click="$emit('reconnect')"
-          class="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer"
+          v-if="logViewMode === 'service'"
+          @click="$emit('switchToLive')"
+          class="px-3 py-1.5 rounded-xl text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 cursor-pointer"
         >
-          Reconnect
+          Back to Live Stream
         </button>
         <button
           @click="$emit('clearLogs')"
-          class="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer"
+          class="px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 cursor-pointer"
         >
           Clear
         </button>
       </div>
     </div>
 
-    <pre class="p-4 font-mono text-xs leading-relaxed text-emerald-300 bg-[#070b12] h-[400px] overflow-y-auto whitespace-pre-wrap">{{ logs.join("") || "[waiting for live log output...]\n" }}</pre>
-
-    <form @submit.prevent="$emit('sendCommand')" class="flex items-center gap-2 p-3 border-t border-slate-800 bg-[#10182b]">
-      <span class="font-mono text-xs text-orange-400 pl-1">$</span>
-      <input
-        :value="signalInput"
-        @input="$emit('update:signalInput', $event.target.value)"
-        type="text"
-        placeholder="Send message over WebSocket..."
-        class="flex-1 bg-[#070b12] border border-slate-700/80 rounded-xl px-3 py-2 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-500"
-      />
-      <button
-        type="submit"
-        class="px-4 py-2 rounded-xl text-xs font-medium bg-orange-500 hover:bg-orange-400 text-white transition cursor-pointer"
-      >
-        Send
-      </button>
-    </form>
-  </section>
+    <div class="rounded-2xl border border-slate-800 bg-[#080c14] p-4 font-mono text-xs text-slate-200 max-h-[65vh] overflow-y-auto whitespace-pre-wrap">
+      <div v-for="(line, idx) in displayedLogs" :key="idx">{{ line }}</div>
+    </div>
+  </div>
 </template>

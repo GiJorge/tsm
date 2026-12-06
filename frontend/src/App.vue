@@ -31,6 +31,15 @@ const wakeLockActive = ref(true);
 
 const servicePorts = ref({});
 
+const isDarkMode = ref(localStorage.getItem("tsm_theme") !== "light");
+const viewMode = ref(localStorage.getItem("tsm_view_mode") || "grid");
+
+const selectedServiceLog = ref("");
+const serviceLogFiles = ref([]);
+const selectedLogFile = ref("");
+
+const logViewMode = ref("live"); // "live" | "service"
+const serviceLogs = ref([]);
 
 const wismedTemplate = `module.exports = {
   apps: [
@@ -52,6 +61,7 @@ const wismedTemplate = `module.exports = {
 
 const ecosystemPath = ref("/data/data/com.termux/files/home/ecosystem.config.js");
 const ecosystemContent = ref(wismedTemplate);
+const ecosystemFiles = ref([]);
 
 const bootScriptContent = ref(`#!/system/bin/sh
 until [ "$(getprop sys.boot_completed)" = "1" ]; do
@@ -89,15 +99,12 @@ function appendLog(line) {
   if (logs.value.length > 500) logs.value.shift();
 }
 
-
 function applyPortsToProcesses() {
   processes.value = processes.value.map((p) => ({
     ...p,
     port: servicePorts.value[p.name] ?? null,
   }));
 }
-
-
 
 async function fetchSystemTelemetry() {
   try {
@@ -114,6 +121,7 @@ async function fetchSystemTelemetry() {
     }
   } catch (_) {}
 }
+
 function normalizeProcess(item, index) {
   const env = item.pm2_env || {};
   const monit = item.monit || {};
@@ -183,6 +191,7 @@ async function fetchProcesses() {
       : Array.isArray(data.processes)
         ? data.processes.map(normalizeProcess)
         : [];
+    applyPortsToProcesses();
   } catch (err) {
     appendLog(`[error] Failed to load processes: ${err.message}`);
   } finally {
@@ -190,9 +199,37 @@ async function fetchProcesses() {
   }
 }
 
+async function fetchEcosystemFiles() {
+  try {
+    const res = await fetch(`${apiBase}/api/ecosystem/files`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data.files)) {
+      ecosystemFiles.value = data.files;
+    }
+  } catch (_) {}
+}
+
+async function selectEcosystemFile(filePath) {
+  if (!filePath) return;
+  ecosystemPath.value = filePath;
+  try {
+    const res = await fetch(`${apiBase}/api/ecosystem?path=${encodeURIComponent(filePath)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.path) ecosystemPath.value = data.path;
+    if (typeof data.content === "string") ecosystemContent.value = data.content;
+  } catch (err) {
+    appendLog(`[error] Failed to load '${filePath}': ${err.message}`);
+  }
+}
+
 async function fetchEcosystem() {
   try {
-    const res = await fetch(`${apiBase}/api/ecosystem`);
+    const query = ecosystemPath.value
+      ? `?path=${encodeURIComponent(ecosystemPath.value)}`
+      : "";
+    const res = await fetch(`${apiBase}/api/ecosystem${query}`);
     if (!res.ok) return;
     const data = await res.json();
     if (data.path) ecosystemPath.value = data.path;
@@ -221,7 +258,7 @@ async function applyEcosystemConfig() {
     ecosystemStatus.value = data.output?.trim() || "Applied & saved to PM2.";
     addToast("Ecosystem Applied", "Saved and updated PM2 process configuration", "success");
     appendLog(`[ecosystem] ${ecosystemStatus.value}`);
-    await fetchProcesses();
+    await Promise.all([fetchProcesses(), fetchEcosystemFiles()]);
   } catch (err) {
     ecosystemStatus.value = `Failed: ${err.message}`;
     addToast("Ecosystem Error", err.message, "error");
@@ -231,6 +268,34 @@ async function applyEcosystemConfig() {
   }
 }
 
+async function fetchServiceLogs(name, file = "") {
+  selectedServiceLog.value = name;
+  logViewMode.value = "service";
+  activeTab.value = "logs";
+  try {
+    const params = new URLSearchParams({ lines: "200" });
+    if (file) params.set("file", file);
+    const res = await fetch(`${apiBase}/api/logs/${encodeURIComponent(name)}?${params}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    serviceLogFiles.value = Array.isArray(data.available_files) ? data.available_files : [];
+    selectedLogFile.value = data.active_file || "";
+    serviceLogs.value = String(data.content || "")
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .map((line) => `${line}\n`);
+  } catch (err) {
+    serviceLogs.value = [`[error] Failed to load logs for '${name}': ${err.message}\n`];
+  }
+}
+
+function switchToLiveLogs() {
+  logViewMode.value = "live";
+  selectedServiceLog.value = "";
+  serviceLogFiles.value = [];
+  selectedLogFile.value = "";
+}
+
 async function importToEcosystem(name) {
   try {
     const res = await fetch(`${apiBase}/api/ecosystem/import/${encodeURIComponent(name)}`, {
@@ -238,7 +303,7 @@ async function importToEcosystem(name) {
     });
     const data = await res.json();
     if (!res.ok || data.status === "error") throw new Error(data.output || `HTTP ${res.status}`);
-    await fetchEcosystem();
+    await Promise.all([fetchEcosystem(), fetchEcosystemFiles()]);
     ecosystemStatus.value = data.output?.trim() || `Imported ${name} into ecosystem.config.js`;
     appendLog(`[ecosystem] ${ecosystemStatus.value}`);
     activeTab.value = "ecosystem";
@@ -258,7 +323,7 @@ async function runProcessAction(action, name) {
     if (!res.ok || data.status === "error") {
       throw new Error(data.output || `HTTP ${res.status}`);
     }
-    
+
     addToast(
       `${actionTitle} Service`,
       `Successfully ${action}ed '${name}'`,
@@ -316,34 +381,63 @@ function sendLogCommand() {
   signalInput.value = "";
 }
 
-function clearLogs() { logs.value = []; }
+function clearLogs() {
+  if (logViewMode.value === "service") {
+    serviceLogs.value = [];
+  } else {
+    logs.value = [];
+  }
+}
 
 function connectWebSocket() {
   if (socket) socket.close();
   try {
     socket = new WebSocket(getWsUrl());
-    socket.onopen = () => { wsConnected.value = true; appendLog("[ws] Connected to live PM2 log stream."); };
-    socket.onmessage = (event) => { appendLog(String(event.data)); };
-    socket.onerror = () => { wsConnected.value = false; };
-    socket.onclose = () => { wsConnected.value = false; appendLog("[ws] Log stream disconnected."); };
+    socket.onopen = () => {
+      wsConnected.value = true;
+      appendLog("[ws] Connected to live PM2 log stream.");
+    };
+    socket.onmessage = (event) => {
+      appendLog(String(event.data));
+    };
+    socket.onerror = () => {
+      wsConnected.value = false;
+    };
+    socket.onclose = () => {
+      wsConnected.value = false;
+      appendLog("[ws] Log stream disconnected.");
+    };
   } catch (err) {
     wsConnected.value = false;
     appendLog(`[ws] Connection failed: ${err.message}`);
   }
 }
 
+function toggleTheme() {
+  isDarkMode.value = !isDarkMode.value;
+  localStorage.setItem("tsm_theme", isDarkMode.value ? "dark" : "light");
+  applyTheme();
+}
+
+function setViewMode(mode) {
+  viewMode.value = mode;
+  localStorage.setItem("tsm_view_mode", mode);
+}
+
+function applyTheme() {
+  if (isDarkMode.value) {
+    document.documentElement.classList.add("dark");
+  } else {
+    document.documentElement.classList.remove("dark");
+  }
+}
+
 const runningCount = computed(() => processes.value.filter((p) => p.status === "Running").length);
 
-onMounted(() => {
-  fetchProcesses();
-  fetchEcosystem();
-  connectWebSocket();
-  pollTimer = setInterval(fetchProcesses, 8000);
-});
-
 onMounted(async () => {
+  applyTheme();
   await fetchEcosystemPorts();
-  await Promise.all([fetchProcesses(), fetchSystemTelemetry()]);
+  await Promise.all([fetchProcesses(), fetchSystemTelemetry(), fetchEcosystemFiles()]);
   fetchEcosystem();
   connectWebSocket();
   pollTimer = setInterval(async () => {
@@ -351,12 +445,21 @@ onMounted(async () => {
     await Promise.all([fetchProcesses(), fetchSystemTelemetry()]);
   }, 8000);
 });
+
+onUnmounted(() => {
+  if (pollTimer) clearInterval(pollTimer);
+  if (socket) socket.close();
+});
 </script>
 
 <template>
-  <div class="min-h-screen bg-[#090d16] text-slate-100 flex flex-col selection:bg-orange-500/30 selection:text-orange-200">
+  <div class="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#090d16] dark:text-slate-100 flex flex-col transition-colors selection:bg-orange-500/30 selection:text-orange-200">
     <Navbar
       v-model:activeTab="activeTab"
+      :isDarkMode="isDarkMode"
+      :viewMode="viewMode"
+      @toggleTheme="toggleTheme"
+      @setViewMode="setViewMode"
       :processesCount="processes.length"
       :runningCount="runningCount"
       :apiBase="apiBase"
@@ -379,6 +482,8 @@ onMounted(async () => {
       <ServicesTab
         v-if="activeTab === 'processes'"
         :processes="processes"
+        :viewMode="viewMode"
+        @viewLogs="fetchServiceLogs"
         @action="runProcessAction"
         @import="importToEcosystem"
         @openEcosystem="activeTab = 'ecosystem'"
@@ -390,18 +495,27 @@ onMounted(async () => {
         v-model:ecosystemContent="ecosystemContent"
         :ecosystemStatus="ecosystemStatus"
         :applyingEcosystem="applyingEcosystem"
+        :ecosystemFiles="ecosystemFiles"
         @loadTemplate="ecosystemContent = wismedTemplate"
         @reloadFile="fetchEcosystem"
         @applyConfig="applyEcosystemConfig"
+        @selectFile="selectEcosystemFile"
       />
 
       <LogsTab
         v-else-if="activeTab === 'logs'"
         v-model:signalInput="signalInput"
         :logs="logs"
+        :serviceLogs="serviceLogs"
+        :logViewMode="logViewMode"
+        :selectedServiceLog="selectedServiceLog"
+        :serviceLogFiles="serviceLogFiles"
+        :selectedLogFile="selectedLogFile"
         @sendCommand="sendLogCommand"
         @clearLogs="clearLogs"
         @reconnect="connectWebSocket"
+        @switchToLive="switchToLiveLogs"
+        @selectLogFile="(file) => fetchServiceLogs(selectedServiceLog, file)"
       />
 
       <TweaksTab
@@ -419,6 +533,7 @@ onMounted(async () => {
         v-model:bootScriptContent="bootScriptContent"
       />
     </main>
+
     <!-- Toast Popup Notifications -->
     <ToastContainer :toasts="toasts" @remove="removeToast" />
   </div>

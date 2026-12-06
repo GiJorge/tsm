@@ -10,11 +10,15 @@ import {
   Wifi,
   WifiOff,
   Server,
+   Sun, Moon, LayoutGrid, List,
   RefreshCw,
   Save,
 } from "lucide-vue-next";
 
+
 defineProps({
+  isDarkMode: Boolean,
+  viewMode: String,
   activeTab: String,
   processesCount: Number,
   runningCount: Number,
@@ -28,7 +32,7 @@ defineProps({
   tailscaleUp: Boolean,
 });
 
-defineEmits(["update:activeTab", "refresh", "save"]);
+defineEmits(["update:activeTab", "refresh", "toggleTheme", "setViewMode","save"]);
 </script>
 
 <template>
@@ -140,8 +144,37 @@ defineEmits(["update:activeTab", "refresh", "save"]);
           </button>
         </div>
 
-        <div class="flex items-center gap-2">
-          <button
+     <div class="flex items-center gap-1.5 bg-slate-900/60 dark:bg-slate-900/90 border border-slate-700/50 p-1 rounded-xl">
+      <!-- View Switcher -->
+    <button
+      @click="$emit('setViewMode', 'grid')"
+      :class="viewMode === 'grid' ? 'bg-orange-500/20 text-orange-400 border-orange-500/30' : 'text-slate-400 hover:text-slate-200'"
+      class="p-1.5 rounded-lg border border-transparent transition cursor-pointer"
+      title="Grid View"
+    >
+      <LayoutGrid class="w-4 h-4" />
+    </button>
+    <button
+      @click="$emit('setViewMode', 'list')"
+      :class="viewMode === 'list' ? 'bg-orange-500/20 text-orange-400 border-orange-500/30' : 'text-slate-400 hover:text-slate-200'"
+      class="p-1.5 rounded-lg border border-transparent transition cursor-pointer"
+      title="List View"
+    >
+      <List class="w-4 h-4" />
+    </button>
+
+    <div class="w-px h-4 bg-slate-700/60 mx-0.5"></div>
+
+    <!-- Theme Toggle -->
+    <button
+      @click="$emit('toggleTheme')"
+      class="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 border border-transparent transition cursor-pointer"
+      :title="isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'"
+    >
+      <Sun v-if="isDarkMode" class="w-4 h-4 text-amber-400" />
+      <Moon v-else class="w-4 h-4 text-indigo-400" />
+    </button>    
+      <button
             @click="$emit('refresh')"
             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 border border-slate-700/80 transition cursor-pointer"
           >
