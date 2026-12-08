@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import Navbar from "./components/Navbar.vue";
 import ServicesTab from "./components/ServicesTab.vue";
 import EcosystemTab from "./components/EcosystemTab.vue";
@@ -7,6 +7,18 @@ import LogsTab from "./components/LogsTab.vue";
 import TweaksTab from "./components/TweaksTab.vue";
 import ScriptTab from "./components/ScriptTab.vue";
 import ToastContainer from "./components/ToastContainer.vue";
+import { mockServices } from "./mockServices.js";
+
+const batteryState = ref("N/A");
+
+const DEFAULT_PRIORITY = [
+  "memos",
+  "dufs",
+  "beszel",
+  "termux-dash",
+];
+
+const isDemo = ref(false);
 
 const tailscaleUp = ref(false);
 const toasts = ref([]);
@@ -33,6 +45,11 @@ const servicePorts = ref({});
 
 const isDarkMode = ref(localStorage.getItem("tsm_theme") !== "light");
 const viewMode = ref(localStorage.getItem("tsm_view_mode") || "grid");
+
+const priorityList = ref(
+  JSON.parse(localStorage.getItem("tsm_service_priority") || "null") || [...DEFAULT_PRIORITY]
+);
+const sortMode = ref("priority"); // "priority" | "running" | "errored" | "stopped" | "name" | "port" | "default"
 
 const selectedServiceLog = ref("");
 const serviceLogFiles = ref([]);
@@ -89,6 +106,72 @@ let socket = null;
 let pollTimer = null;
 const apiBase = window.location.origin;
 
+const orderedProcesses = computed(() => {
+  const base = isDemo.value ? mockServices : processes.value;
+  const items = [...base];
+
+  if (sortMode.value === "default") {
+    return items;
+  }
+
+  if (sortMode.value === "name") {
+    return items.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  if (sortMode.value === "port") {
+    return items.sort((a, b) => (a.port ?? 99999) - (b.port ?? 99999));
+  }
+
+  if (sortMode.value === "running") {
+    const rank = { Running: 0, Errored: 1, Stopped: 2 };
+    return items.sort(
+      (a, b) => (rank[a.status] ?? 99) - (rank[b.status] ?? 99) || a.name.localeCompare(b.name)
+    );
+  }
+
+  if (sortMode.value === "errored") {
+    const rank = { Errored: 0, Running: 1, Stopped: 2 };
+    return items.sort(
+      (a, b) => (rank[a.status] ?? 99) - (rank[b.status] ?? 99) || a.name.localeCompare(b.name)
+    );
+  }
+
+  if (sortMode.value === "stopped") {
+    const rank = { Stopped: 0, Errored: 1, Running: 2 };
+    return items.sort(
+      (a, b) => (rank[a.status] ?? 99) - (rank[b.status] ?? 99) || a.name.localeCompare(b.name)
+    );
+  }
+
+  const rankMap = new Map(priorityList.value.map((name, idx) => [name, idx]));
+  return items.sort((a, b) => {
+    const rankA = rankMap.has(a.name) ? rankMap.get(a.name) : Number.MAX_SAFE_INTEGER;
+    const rankB = rankMap.has(b.name) ? rankMap.get(b.name) : Number.MAX_SAFE_INTEGER;
+
+    if (rankA !== rankB) {
+      return rankA - rankB;
+    }
+    return a.name.localeCompare(b.name);
+  });
+});
+
+const runningCount = computed(
+  () => orderedProcesses.value.filter((p) => p.status === "Running").length
+);
+
+async function loadPriorityOverride() {
+  try {
+    const res = await fetch(`${apiBase}/api/priority`, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data) && data.length > 0 && data.every((x) => typeof x === "string")) {
+      priorityList.value = data;
+    }
+  } catch {
+    // Keep current or DEFAULT_PRIORITY when endpoint is unavailable
+  }
+}
+
 function getWsUrl() {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${protocol}//${window.location.host}/api/logs/ws`;
@@ -116,6 +199,7 @@ async function fetchSystemTelemetry() {
     if (typeof data.is_root === "boolean") {
       rootStatus.value = data.is_root ? "UID 0 (su)" : "Termux User";
     }
+    if (typeof data.battery_state === "string") batteryState.value = data.battery_state;
     if (typeof data.tailscale_up === "boolean") {
       tailscaleUp.value = data.tailscale_up;
     }
@@ -312,32 +396,85 @@ async function importToEcosystem(name) {
   }
 }
 
-async function runProcessAction(action, name) {
+async function runProcessAction(action, name, opts = {}) {
   const actionTitle = action.charAt(0).toUpperCase() + action.slice(1);
+  const killLingering =
+    (action === "restart" || action === "stop") && Boolean(opts?.killLingering);
+
   try {
+    const query = killLingering ? "?kill_lingering=true" : "";
     const res = await fetch(
-      `${apiBase}/api/process/${encodeURIComponent(action)}/${encodeURIComponent(name)}`,
-      { method: "POST" }
+      `${apiBase}/api/process/${encodeURIComponent(action)}/${encodeURIComponent(name)}${query}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kill_lingering: killLingering }),
+      }
     );
     const data = await res.json();
+    const rawOut = String(data?.output || "");
+
+    if (rawOut.includes("UNMANAGED_RUNNING") || rawOut.includes("already running outside PM2")) {
+      const cleanMsg = rawOut.replace(/^UNMANAGED_RUNNING:\s*/i, "");
+      addToast(
+        "Running Without PM2",
+        `Service '${name}' is running without PM2 in the background — ${cleanMsg}`,
+        "warning",
+        6000
+      );
+      appendLog(`[warn] ${cleanMsg}`);
+      await fetchProcesses();
+      return;
+    }
+
     if (!res.ok || data.status === "error") {
-      throw new Error(data.output || `HTTP ${res.status}`);
+      throw new Error(rawOut || `HTTP ${res.status}`);
+    }
+
+    const detail = rawOut.trim() || data.status || "done";
+    const pastTense =
+      action === "stop" ? "stopped" : action === "delete" ? "deleted" : `${action}ed`;
+
+    if (killLingering) {
+      addToast(
+        "Lingering Processes Killed",
+        `Cleared lingering processes for '${name}' before ${action}`,
+        "warning",
+        3500
+      );
     }
 
     addToast(
       `${actionTitle} Service`,
-      `Successfully ${action}ed '${name}'`,
-      "success"
+      `Successfully ${pastTense} '${name}'`,
+      "success",
+      4000
     );
-    appendLog(`[${action}] ${name}: ${data.output?.trim() || data.status || "done"}`);
+
+    appendLog(`[${action}${killLingering ? "+pkill" : ""}] ${name}: ${detail}`);
     await fetchProcesses();
   } catch (err) {
+    const msg = String(err?.message || "Unknown error");
+    if (msg.includes("UNMANAGED_RUNNING") || msg.includes("already running outside PM2")) {
+      const cleanMsg = msg.replace(/^UNMANAGED_RUNNING:\s*/i, "");
+      addToast(
+        "Running Without PM2",
+        `Service '${name}' is running without PM2 in the background — ${cleanMsg}`,
+        "warning",
+        6000
+      );
+      appendLog(`[warn] ${cleanMsg}`);
+      await fetchProcesses();
+      return;
+    }
+
     addToast(
       `${actionTitle} Failed`,
-      `Failed to ${action} '${name}': ${err.message}`,
-      "error"
+      `Failed to ${action} '${name}': ${msg}`,
+      "error",
+      5000
     );
-    appendLog(`[error] Action '${action}' failed on '${name}': ${err.message}`);
+    appendLog(`[error] Action '${action}' failed on '${name}': ${msg}`);
   }
 }
 
@@ -432,10 +569,17 @@ function applyTheme() {
   }
 }
 
-const runningCount = computed(() => processes.value.filter((p) => p.status === "Running").length);
+watch(
+  priorityList,
+  (val) => {
+    localStorage.setItem("tsm_service_priority", JSON.stringify(val));
+  },
+  { deep: true }
+);
 
 onMounted(async () => {
   applyTheme();
+  await loadPriorityOverride();
   await fetchEcosystemPorts();
   await Promise.all([fetchProcesses(), fetchSystemTelemetry(), fetchEcosystemFiles()]);
   fetchEcosystem();
@@ -453,18 +597,19 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#090d16] dark:text-slate-100 flex flex-col transition-colors selection:bg-orange-500/30 selection:text-orange-200">
+  <div class="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#090d16] dark:text-slate-100 flex flex-col transition-colors selection:bg-orange-500/30 dark:selection:text-orange-200">
     <Navbar
       v-model:activeTab="activeTab"
       :isDarkMode="isDarkMode"
       :viewMode="viewMode"
       @toggleTheme="toggleTheme"
       @setViewMode="setViewMode"
-      :processesCount="processes.length"
+      :processesCount="orderedProcesses.length"
       :runningCount="runningCount"
       :apiBase="apiBase"
       :cpuLoad="cpuLoad"
       :ramUsage="ramUsage"
+      :batteryState="batteryState"
       :rootStatus="rootStatus"
       :phantomKillerDisabled="phantomKillerDisabled"
       :wsConnected="wsConnected"
@@ -479,9 +624,26 @@ onUnmounted(() => {
         {{ saveStatus }}
       </div>
 
+      <div v-if="activeTab === 'processes'" class="flex items-center gap-2">
+        <label class="sr-only" for="sort-mode-select">Sort services</label>
+        <select
+          id="sort-mode-select"
+          v-model="sortMode"
+          class="px-2.5 py-1.5 text-xs font-mono rounded-lg dark:bg-slate-800 bg-slate-200 dark:text-slate-100 text-slate-900 border border-slate-700 focus:outline-none focus:border-sky-500"
+        >
+          <option value="priority">Sort: Priority</option>
+          <option value="running">Sort: Running First</option>
+          <option value="errored">Sort: Errored First</option>
+          <option value="stopped">Sort: Stopped First</option>
+          <option value="name">Sort: Name</option>
+          <option value="port">Sort: Port</option>
+          <option value="default">Sort: Default</option>
+        </select>
+      </div>
+
       <ServicesTab
         v-if="activeTab === 'processes'"
-        :processes="processes"
+        :processes="orderedProcesses"
         :viewMode="viewMode"
         @viewLogs="fetchServiceLogs"
         @action="runProcessAction"
@@ -496,6 +658,7 @@ onUnmounted(() => {
         :ecosystemStatus="ecosystemStatus"
         :applyingEcosystem="applyingEcosystem"
         :ecosystemFiles="ecosystemFiles"
+        :priorityList="priorityList"
         @loadTemplate="ecosystemContent = wismedTemplate"
         @reloadFile="fetchEcosystem"
         @applyConfig="applyEcosystemConfig"
@@ -534,7 +697,6 @@ onUnmounted(() => {
       />
     </main>
 
-    <!-- Toast Popup Notifications -->
     <ToastContainer :toasts="toasts" @remove="removeToast" />
   </div>
 </template>

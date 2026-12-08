@@ -1,5 +1,5 @@
 <script setup>
-import { CheckCircle2, AlertCircle, Info, X } from "lucide-vue-next";
+import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from "lucide-vue-next";
 
 defineProps({
   toasts: Array,
@@ -10,18 +10,21 @@ defineEmits(["remove"]);
 function toastClasses(type) {
   if (type === "success") return "bg-emerald-950/90 border-emerald-500/40 text-emerald-200 shadow-emerald-950/50";
   if (type === "error") return "bg-rose-950/90 border-rose-500/40 text-rose-200 shadow-rose-950/50";
+  if (type === "warning") return "bg-amber-950/90 border-amber-500/40 text-amber-200 shadow-amber-950/50";
   return "bg-slate-900/90 border-slate-700 text-slate-200 shadow-black/50";
 }
 
 function iconComponent(type) {
   if (type === "success") return CheckCircle2;
   if (type === "error") return AlertCircle;
+  if (type === "warning") return AlertTriangle;
   return Info;
 }
 
 function iconColor(type) {
   if (type === "success") return "text-emerald-400";
   if (type === "error") return "text-rose-400";
+  if (type === "warning") return "text-amber-400";
   return "text-sky-400";
 }
 </script>

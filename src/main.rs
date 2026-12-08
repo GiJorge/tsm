@@ -7,9 +7,9 @@ mod tweaks;
 use axum::{
     routing::{get, post},
     Router,
-    extract::{Path, Query}, Json
+    extract::{Path, Query}, Json,
+    http::StatusCode, response::IntoResponse
 };
-
 
 
 
@@ -38,6 +38,9 @@ pub const TERMUX_PATH: &str = "/data/data/com.termux/files/usr/bin:/system/bin";
 pub const NODE_BIN: &str = "/data/data/com.termux/files/usr/bin/node";
 pub const PM2_SCRIPT: &str = "/data/data/com.termux/files/usr/lib/node_modules/pm2/bin/pm2";
 pub const LISTEN_PORT: u16 = 8480;
+
+
+
 
 #[derive(Serialize)]
 pub struct CmdResult {
@@ -101,6 +104,7 @@ async fn main() {
             "/api/ecosystem",
             get(ecosystem::get_ecosystem).post(ecosystem::save_and_apply_ecosystem),
         )
+        .route("/api/priority", axum::routing::get(get_priority_override))
         .route(
             "/api/ecosystem/import/:name",
             post(ecosystem::import_process_to_ecosystem),
@@ -254,4 +258,31 @@ pub async fn list_ecosystem_files() -> Json<EcosystemFilesResponse> {
 
     files.sort();
     Json(EcosystemFilesResponse { files })
+}
+
+
+fn priority_file_path() -> Option<PathBuf> {
+    if let Ok(custom) = std::env::var("TSM_PRIORITY_FILE") {
+        if !custom.trim().is_empty() {
+            return Some(PathBuf::from(custom));
+        }
+    }
+    std::env::var("HOME")
+        .ok()
+        .map(|home| PathBuf::from(home).join(".config/tsm/priority.json"))
+}
+
+async fn get_priority_override() -> impl IntoResponse {
+    let Some(path) = priority_file_path() else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+
+    let Ok(content) = tokio::fs::read_to_string(&path).await else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+
+    match serde_json::from_str::<Vec<String>>(&content) {
+        Ok(list) => Json(list).into_response(),
+        Err(_) => StatusCode::NO_CONTENT.into_response(),
+    }
 }

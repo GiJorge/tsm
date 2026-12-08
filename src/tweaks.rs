@@ -9,12 +9,47 @@ use axum::{
     response::IntoResponse,
      Json
 };
-use std::path::PathBuf;
+use std::path::{Path as StdPath, PathBuf};
 
 
 
-const TAILSCALE_BIN: &str = "/data/adb/modules/native_tailscale/bin/tailscale";
-const TAILSCALE_SOCK: &str = "/data/adb/tailscale-native/tailscaled.sock";
+//const TAILSCALE_BIN: &str = "/data/adb/modules/shellscaled/bin/tailscale";
+//const TAILSCALE_SOCK: &str = "/data/adb/shellscaled/run/tailscaled.sock";
+
+
+ //tailscaled --tun=tailscale0 --state=/data/adb/shellscaled/state/tailscaled.state 
+ //--statedir=/data/adb/shellscaled/state --socket=/data/adb/shellscaled/run/tailscaled.sock 
+
+
+
+const TAILSCALE_BIN_CANDIDATES: &[&str] = &[
+    "/data/adb/modules/shellscaled/bin/tailscale",
+    "/data/data/com.termux/files/usr/share/bash-completion/completions/tailscale"
+    
+];
+
+// const TAILSCALE_SOCK_CANDIDATES: &[&str] = &[
+//     "/data/adb/shellscaled/run/tailscaled.sock",
+//     "/data/adb/modules/shellscaled/run/tailscaled.sock",
+//     "/data/data/com.termux/files/usr/var/run/tailscale/tailscaled.sock",
+//     "/data/data/com.termux/files/usr/var/lib/tailscale/tailscaled.sock",
+// ];
+
+fn resolve_tailscale_bin() -> &'static str {
+    TAILSCALE_BIN_CANDIDATES
+        .iter()
+        .copied()
+        .find(|p| StdPath::new(p).exists())
+        .unwrap_or(TAILSCALE_BIN_CANDIDATES[0])
+}
+
+// fn resolve_tailscale_sock() -> Option<&'static str> {
+//     TAILSCALE_SOCK_CANDIDATES
+//         .iter()
+//         .copied()
+//         .find(|p| StdPath::new(p).exists())
+// }
+
 
 
 pub async fn get_local_icon(Path(filename): Path<String>) -> impl IntoResponse {
@@ -63,6 +98,7 @@ pub async fn get_local_icon(Path(filename): Path<String>) -> impl IntoResponse {
 pub struct SystemTelemetry {
     pub cpu_load: String,
     pub ram_usage: String,
+    pub battery_state: String,
     pub is_root: bool,
     pub tailscale_up: bool,
 }
@@ -94,14 +130,17 @@ fn parse_tailscale_is_up(raw: &str) -> bool {
 }
 
 fn run_tailscale_status_cmd(use_su: bool) -> Option<String> {
-    let args = ["--socket", TAILSCALE_SOCK, "status", "--json"];
+    let bin = resolve_tailscale_bin();
+    if !StdPath::new(bin).exists() {
+        return None;
+    }
+
     let output = if !use_su {
-        Command::new(TAILSCALE_BIN).args(args).output().ok()?
+        Command::new(bin).args(["status", "--json"]).output().ok()?
     } else {
         let cmd_str = format!(
-            "'{}' --socket '{}' status --json",
-            TAILSCALE_BIN.replace('\'', "'\\''"),
-            TAILSCALE_SOCK.replace('\'', "'\\''")
+            "'{}' status --json",
+            bin.replace('\'', "'\\''")
         );
         Command::new("su").arg("-c").arg(cmd_str).output().ok()?
     };
@@ -114,6 +153,7 @@ fn run_tailscale_status_cmd(use_su: bool) -> Option<String> {
     }
 }
 
+
 fn read_tailscale_status(is_root: bool) -> bool {
     if is_root {
         if let Some(out) = run_tailscale_status_cmd(false) {
@@ -121,16 +161,17 @@ fn read_tailscale_status(is_root: bool) -> bool {
         }
     }
 
-    if let Some(out) = run_tailscale_status_cmd(true) {
-        return parse_tailscale_is_up(&out);
-    }
-
     if let Some(out) = run_tailscale_status_cmd(false) {
         return parse_tailscale_is_up(&out);
     }
 
-    false
+    if let Some(out) = run_tailscale_status_cmd(true) {
+        return parse_tailscale_is_up(&out);
+    }
+
+    has_tailscale_android_vpn() || has_tailscale_cgnat_ip()
 }
+
 
 fn read_ram_usage() -> String {
     let Ok(content) = fs::read_to_string("/proc/meminfo") else {
@@ -244,19 +285,19 @@ fn current_uid_is_root() -> bool {
         .unwrap_or(false)
 }
 
-/// GET /api/system -> Live CPU, RAM, and UID status without using `su` and tailscale
+/// GET /api/system -> Live CPU, RAM,battery and UID status without using `su` and tailscale
 pub async fn get_system_telemetry() -> impl IntoResponse {
     let is_root = current_uid_is_root();
     let tailscale_up = read_tailscale_status(is_root);
     let telemetry = SystemTelemetry {
         cpu_load: read_cpu_load(),
         ram_usage: read_ram_usage(),
+        battery_state: read_battery_state(),
         is_root,
         tailscale_up,
     };
     (StatusCode::OK, Json(telemetry)).into_response()
 }
-
 
 
 pub async fn disable_phantom_killer() -> impl IntoResponse {
@@ -290,5 +331,85 @@ pub async fn disable_phantom_killer() -> impl IntoResponse {
             }),
         )
             .into_response(),
+    }
+}
+
+
+fn has_tailscale_cgnat_ip() -> bool {
+    let Ok(out) = Command::new("ip").args(["-4", "addr"]).output() else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("inet ") {
+            let addr_part = rest.split('/').next().unwrap_or("").trim();
+            let parts: Vec<u8> = addr_part
+                .split('.')
+                .filter_map(|p| p.parse::<u8>().ok())
+                .collect();
+            if parts.len() == 4 && parts[0] == 100 && (64..=127).contains(&parts[1]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn has_tailscale_android_vpn() -> bool {
+    let Ok(out) = Command::new("su")
+        .arg("-c")
+        .arg("dumpsys connectivity 2>/dev/null | grep -i 'com.tailscale.ipn'")
+        .output()
+    else {
+        return false;
+    };
+    !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+}
+
+fn find_battery_dir() -> Option<PathBuf> {
+    let base = StdPath::new("/sys/class/power_supply");
+    let entries = fs::read_dir(base).ok()?;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let supply_type = fs::read_to_string(path.join("type"))
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+
+        if supply_type == "battery" || name.contains("battery") || name == "bms" {
+            if path.join("capacity").is_file() {
+                return Some(path);
+            }
+        }
+    }
+
+    let fallback = base.join("Battery");
+    fallback.join("capacity").is_file().then_some(fallback)
+}
+
+fn read_battery_state() -> String {
+    let Some(dir) = find_battery_dir() else {
+        return "N/A".to_string();
+    };
+
+    let Ok(cap_raw) = fs::read_to_string(dir.join("capacity")) else {
+        return "N/A".to_string();
+    };
+    let Ok(pct) = cap_raw.trim().parse::<u32>() else {
+        return "N/A".to_string();
+    };
+
+    let status = fs::read_to_string(dir.join("status"))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+
+    if status.is_empty() {
+        format!("{}%", pct)
+    } else {
+        format!("{}% ({})", pct, status)
     }
 }

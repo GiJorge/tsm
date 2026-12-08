@@ -6,6 +6,7 @@ import {
   Shield,
   Terminal,
   FileCode,
+  GlobeLock,
   Zap,
   Wifi,
   WifiOff,
@@ -13,6 +14,7 @@ import {
    Sun, Moon, LayoutGrid, List,
   RefreshCw,
   Save,
+  BatteryMedium,
 } from "lucide-vue-next";
 
 
@@ -25,6 +27,7 @@ defineProps({
   apiBase: String,
   cpuLoad: String,
   ramUsage: String,
+  batteryState: { type: String, default: "N/A" },
   rootStatus: String,
   phantomKillerDisabled: Boolean,
   wsConnected: Boolean,
@@ -39,20 +42,20 @@ defineEmits(["update:activeTab", "refresh", "toggleTheme", "setViewMode","save"]
   <header class=" top-0 z-20 border-b border-slate-800/80 bg-[#0d1322]/85 backdrop-blur-md">
     <div class="max-w-7xl mx-auto px-4 py-3 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
       <div class="flex items-center gap-3">
-        <div class="h-10 w-10 rounded-xl bg-gradient-to-br from-orange-500/20 to-amber-500/10 border border-orange-500/30 flex items-center justify-center text-orange-400 shrink-0">
+        <div class="h-10 w-10 rounded-xl bg-gradient-to-br:from-orange-500/20 to-amber-500/10 border border-orange-500/30 flex items-center justify-center text-orange-400 shrink-0">
           <Server class="w-5 h-5" />
         </div>
         <div class="min-w-0">
           <div class="flex items-center gap-2 flex-wrap">
             <h1 class=" sm:text-lg font-semibold tracking-tight text-white">
-              Termux &amp; PM2 Rooted Manager
+            PM2 Services Manager
             </h1>
-            <span class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-300 border border-orange-500/25">
+            <span class="text-[12px] font-mono px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-300 border border-orange-500/25">
               {{ runningCount }}/{{ processesCount }} online
             </span>
           </div>
           <p class="text-xs font-mono text-slate-400 truncate">
-            Rust Axum · {{ apiBase }}
+            {{ apiBase }}
           </p>
         </div>
       </div>
@@ -70,7 +73,12 @@ defineEmits(["update:activeTab", "refresh", "toggleTheme", "setViewMode","save"]
           <span class="text-slate-400">RAM</span>
           <span class="font-mono font-medium text-slate-200">{{ ramUsage }}</span>
         </div>
-
+           <div class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800">
+          <BatteryMedium class="w-3.5 h-3.5 text-yellow-400 shrink-0" />
+        
+          <span class="font-mono font-medium text-slate-200">{{ batteryState }}</span>
+        </div>
+       
         <div class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800">
           <Shield class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           <span class="font-mono text-emerald-300">{{ rootStatus }}</span>
@@ -83,11 +91,12 @@ defineEmits(["update:activeTab", "refresh", "toggleTheme", "setViewMode","save"]
       : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
   "
 >
-  <span
-    class="w-2 h-2 rounded-full shrink-0"
-    :class="tailscaleUp ? 'bg-emerald-400' : 'bg-amber-400'"
+
+  <GlobeLock
+    class="w-3.5 h-3.5 shrink-0"
+    :class="tailscaleUp ? 'text-emerald-400' : 'text-amber-400'"
   />
-  <span class="text-slate-400">Tailscale:</span>
+  <span class="text-slate-400">TS:</span>
   <span class="font-mono font-medium">{{ tailscaleUp ? "Up" : "Down" }}</span>
 </div>
         <button
@@ -95,7 +104,7 @@ defineEmits(["update:activeTab", "refresh", "toggleTheme", "setViewMode","save"]
           class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-800 transition cursor-pointer"
         >
           <Zap class="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span class="text-slate-400">Phantom:</span>
+          <span class="text-slate-400">PPK:</span>
           <span
             class="font-mono font-medium"
             :class="phantomKillerDisabled ? 'text-emerald-400' : 'text-amber-300'"

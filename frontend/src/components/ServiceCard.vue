@@ -9,11 +9,14 @@ import {
   ExternalLink,
   BookOpen,
   Film,
+  Bot,
   Music,
   ShieldCheck,
+  Logs,
   Database,
   Globe,
   Terminal,
+  Skull,
   Box,
   ScrollText,
 } from "lucide-vue-next";
@@ -25,6 +28,13 @@ const props = defineProps({
     default: "grid",
   },
 });
+
+
+
+
+const killLingeringOnRestart = ref(false);
+const killLingeringOnStop = ref(false);
+
 
 const imgFailed = ref(false);
 
@@ -64,7 +74,7 @@ function alertCardClasses(status, mode) {
 
 function statusPillClasses(status) {
   if (status === "Running") return "bg-emerald-500/10 text-emerald-400 border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/30";
-  if (isAlertStatus(status)) return "bg-rose-500/20 text-rose-300 border-rose-500/50 dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-500/50";
+  if (isAlertStatus(status)) return "bg-rose-500/20 text-white-300 border-rose-500/50 dark:bg-rose-500/20 dark:text-rose-300 dark:border-rose-500/50";
   return "bg-amber-500/10 text-amber-400 border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/30";
 }
 
@@ -87,6 +97,11 @@ const customImageSrc = computed(() => {
   }
   return null;
 });
+
+
+
+
+
 
 const serviceUrl = computed(() => {
   const port = Number(props.proc?.port);
@@ -118,6 +133,16 @@ const serviceIconConfig = computed(() => {
   if (name.includes("tsm") || name.includes("manager") || name.includes("wismed") || name.includes("memos")) {
     return { icon: Terminal, classes: "bg-orange-500/15 text-orange-300 border-orange-500/30" };
   }
+    if (name.includes("pm2-logrotate") || name.includes("manager") || name.includes("wismed") || name.includes("memos")) {
+    return { icon: Logs, classes: "bg-orange-500/15 text-orange-300 border-orange-500/30" };
+  }
+
+   if (name.includes("b-agent") || name.includes("manager") || name.includes("wismed") || name.includes("memos")) {
+    return { icon: Bot, classes: "bg-orange-500/15 text-orange-300 border-orange-500/30" };
+  }
+
+  
+
 
   return { icon: Box, classes: "bg-slate-800/90 text-slate-300 border-slate-700/70" };
 });
@@ -135,17 +160,26 @@ const serviceIconConfig = computed(() => {
       <div class="flex items-start justify-between gap-2">
         <div class="flex items-start gap-3 min-w-0">
           <div
-            class="h-9 w-9 rounded-xl border flex items-center justify-center shrink-0 overflow-hidden"
+            class="h-16 w-16 rounded-xl border flex items-center justify-center shrink-0 overflow-hidden"
             :class="serviceIconConfig.classes"
           >
+           <a
+        v-if="serviceUrl || !imgFailed"
+        :href="serviceUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-xs font-medium bg-violet-500/15 hover:bg-violet-500/25 text-violet-700 dark:text-violet-200 border border-violet-500/35 transition"
+        :title="`Open ${proc.name} (${serviceUrl})`"
+      >
             <img
               v-if="customImageSrc && !imgFailed"
               :src="customImageSrc"
               :alt="`${proc.name} icon`"
-              class="w-6 h-6 object-contain"
+              class="w-14 h-14 object-contain"
               @error="imgFailed = true"
             />
-            <component v-else :is="serviceIconConfig.icon" class="w-4 h-4" />
+            <component v-else :is="serviceIconConfig.icon" class="w-10 h-10" />
+            </a>
           </div>
 
           <div class="min-w-0">
@@ -196,23 +230,51 @@ const serviceIconConfig = computed(() => {
       >
         <Play class="w-3.5 h-3.5 shrink-0" />
       </button>
+<div class="inline-flex items-stretch rounded-xl overflow-hidden border border-sky-500/25"> 
+<button
+    @click="$emit('action', 'restart', proc.name, { killLingering: killLingeringOnRestart })"
+    class="flex-1 inline-flex items-center justify-center py-2 px-1.5 text-xs font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-300 transition cursor-pointer"
+    :title="killLingeringOnRestart ? `Restart ${proc.name} (pkill lingering ON)` : `Restart ${proc.name}`"
+  >
+    <RotateCw class="w-3.5 h-3.5 shrink-0" />
+  </button>
+  <button
+    type="button"
+    @click.stop="killLingeringOnRestart = !killLingeringOnRestart"
+    class="px-1.5 py-2 text-[10px] font-mono border-l border-sky-500/25 inline-flex items-center justify-center transition cursor-pointer"
+    :class="
+      killLingeringOnRestart
+        ? 'bg-rose-500/25 text-rose-300'
+        : 'bg-slate-500/10 text-slate-400 hover:text-rose-300'
+    "
+    :title="killLingeringOnRestart ? 'pkill lingering enabled for restart' : 'Enable pkill lingering on restart'"
+  >
+    <Skull class="w-3 h-3 shrink-0" />
+  </button>
+  </div>
+  <div class="inline-flex items-stretch rounded-xl overflow-hidden border border-sky-500/25"> 
+   <button
+    @click="$emit('action', 'stop', proc.name, { killLingering: killLingeringOnStop })"
+    class="flex-1 inline-flex items-center justify-center py-2 px-1.5 text-xs font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-300 transition cursor-pointer"
+    :title="killLingeringOnStop ? `Stop ${proc.name} (pkill lingering ON)` : `Stop ${proc.name}`"
+  >
+    <Square class="w-3.5 h-3.5 shrink-0" />
+  </button>
 
-      <button
-        @click="$emit('action', 'restart', proc.name)"
-        class="inline-flex items-center justify-center py-2 px-2 rounded-xl text-xs font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-300 border border-sky-500/25 transition cursor-pointer"
-        title="Restart Process"
-      >
-        <RotateCw class="w-3.5 h-3.5 shrink-0" />
-      </button>
-
-      <button
-        @click="$emit('action', 'stop', proc.name)"
-        class="inline-flex items-center justify-center py-2 px-2 rounded-xl text-xs font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-300 border border-amber-500/25 transition cursor-pointer"
-        title="Stop Process"
-      >
-        <Square class="w-3.5 h-3.5 shrink-0" />
-      </button>
-
+  <button
+    type="button"
+    @click.stop="killLingeringOnStop = !killLingeringOnStop"
+    class="px-1.5 py-2 text-[10px] font-mono border-l border-amber-500/25 inline-flex items-center justify-center transition cursor-pointer"
+    :class="
+      killLingeringOnStop
+        ? 'bg-rose-500/25 text-rose-300'
+        : 'bg-slate-500/10 text-slate-400 hover:text-rose-300'
+    "
+    :title="killLingeringOnStop ? 'pkill lingering enabled for stop' : 'Enable pkill lingering on stop'"
+  >
+    <Skull class="w-3 h-3 shrink-0" />
+  </button>
+</div>
       <a
         v-if="serviceUrl"
         :href="serviceUrl"
@@ -259,17 +321,27 @@ const serviceIconConfig = computed(() => {
     <!-- Left: Icon & Info -->
     <div class="flex items-center gap-3 min-w-0 flex-1">
       <div
-        class="h-9 w-9 rounded-xl border flex items-center justify-center shrink-0 overflow-hidden"
+        class="h-12 w-12 rounded-xl border flex items-center justify-center shrink-0 overflow-hidden"
         :class="serviceIconConfig.classes"
+      >
+       <a
+        v-if="serviceUrl  || !imgFailed"
+        :href="serviceUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex items-center justify-center gap-1 py-2 px-2 rounded-xl text-xs font-medium bg-violet-500/15 hover:bg-violet-500/25 text-violet-700 dark:text-violet-200 border border-violet-500/35 transition"
+        :title="`Open ${proc.name} (${serviceUrl})`"
       >
         <img
           v-if="customImageSrc && !imgFailed"
           :src="customImageSrc"
           :alt="`${proc.name} icon`"
-          class="w-6 h-6 object-contain"
+          class="w-10 h-10 object-contain"
           @error="imgFailed = true"
         />
-        <component v-else :is="serviceIconConfig.icon" class="w-4 h-4" />
+        <component v-else :is="serviceIconConfig.icon" class="w-9 h-9" />
+        </a>
+
       </div>
 
       <div class="min-w-0 flex-1">
@@ -309,21 +381,52 @@ const serviceIconConfig = computed(() => {
         <Play class="w-3.5 h-3.5" />
       </button>
 
-      <button
-        @click="$emit('action', 'restart', proc.name)"
-        class="inline-flex items-center justify-center p-2 rounded-xl text-xs font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-300 border border-sky-500/25 transition cursor-pointer"
-        title="Restart Process"
-      >
-        <RotateCw class="w-3.5 h-3.5" />
-      </button>
+  <div class="inline-flex items-stretch rounded-xl overflow-hidden border border-amber-500/25">
+  <button
+    @click="$emit('action', 'restart', proc.name, { killLingering: killLingeringOnRestart })"
+    class="inline-flex items-center justify-center p-2 text-xs font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-300 transition cursor-pointer"
+    :title="killLingeringOnRestart ? `Restart ${proc.name} (pkill lingering ON)` : `Restart ${proc.name}`"
+  >
+    <RotateCw class="w-3.5 h-3.5" />
+  </button>
 
-      <button
-        @click="$emit('action', 'stop', proc.name)"
-        class="inline-flex items-center justify-center p-2 rounded-xl text-xs font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-300 border border-amber-500/25 transition cursor-pointer"
-        title="Stop Process"
-      >
-        <Square class="w-3.5 h-3.5" />
-      </button>
+  <button
+    type="button"
+    @click.stop="killLingeringOnRestart = !killLingeringOnRestart"
+    class="px-1.5 py-2 text-[10px] font-mono border-l border-sky-500/25 inline-flex items-center justify-center transition cursor-pointer"
+    :class="
+      killLingeringOnRestart
+        ? 'bg-rose-500/25 text-rose-300'
+        : 'bg-slate-500/10 text-slate-400 hover:text-rose-300'
+    "
+    :title="killLingeringOnRestart ? 'pkill lingering enabled for restart' : 'Enable pkill lingering on restart'"
+  >
+    <Skull class="w-3 h-3" />
+  </button>
+  </div>
+
+  <div class="inline-flex items-stretch rounded-xl overflow-hidden border border-amber-500/25">
+  <button
+    @click="$emit('action', 'stop', proc.name, { killLingering: killLingeringOnStop })"
+    class="inline-flex items-center justify-center p-2 text-xs font-medium bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-300 transition cursor-pointer"
+    :title="killLingeringOnStop ? `Stop ${proc.name} (pkill lingering ON)` : `Stop ${proc.name}`"
+  >
+    <Square class="w-3.5 h-3.5" />
+  </button>
+  <button
+    type="button"
+    @click.stop="killLingeringOnStop = !killLingeringOnStop"
+    class="px-1.5 py-2 text-[10px] font-mono border-l border-amber-500/25 inline-flex items-center justify-center transition cursor-pointer"
+    :class="
+      killLingeringOnStop
+        ? 'bg-rose-500/25 text-rose-300'
+        : 'bg-slate-500/10 text-slate-400 hover:text-rose-300'
+    "
+    :title="killLingeringOnStop ? 'pkill lingering enabled for stop' : 'Enable pkill lingering on stop'"
+  >
+    <Skull class="w-3 h-3" />
+  </button>
+</div>
 
       <a
         v-if="serviceUrl"

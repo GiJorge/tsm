@@ -12,6 +12,7 @@ import {
   Plus,
   Trash2,
   X,
+  ArrowUpDown,
 } from "lucide-vue-next";
 
 const props = defineProps({
@@ -20,6 +21,7 @@ const props = defineProps({
   ecosystemStatus: { type: String, default: "" },
   applyingEcosystem: { type: Boolean, default: false },
   ecosystemFiles: { type: Array, default: () => [] },
+  priorityList: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits([
@@ -124,20 +126,22 @@ function extractAppsFromContent(source) {
       parseError.value = "`apps` did not evaluate to an array. Use Raw JS mode.";
       return [];
     }
-    return parsed.map((app, idx) => ({
-      _key: `${app?.name || "app"}-${idx}`,
-      name: String(app?.name ?? `app-${idx}`),
-      script: String(app?.script ?? ""),
-      cwd: String(app?.cwd ?? ""),
-      interpreter: String(app?.interpreter ?? "none"),
-      autorestart: app?.autorestart !== false,
-      restart_delay: Number(app?.restart_delay ?? 5000),
-      port: app?.port ?? "",
-      icon: app?.icon ?? "",
-      envEntries: Object.entries(app?.env && typeof app.env === "object" ? app.env : {}).map(
-        ([k, v], eIdx) => ({ id: `${idx}-${eIdx}`, key: String(k), value: String(v) })
-      ),
-    }));
+return parsed
+  .filter((app) => app && typeof app === "object")
+  .map((app, idx) => ({
+    _key: `${app.name || "app"}-${idx}`,
+    name: String(app.name ?? `app-${idx}`),
+    script: String(app.script ?? ""),
+    cwd: String(app.cwd ?? ""),
+    interpreter: String(app.interpreter ?? "none"),
+    autorestart: app.autorestart !== false,
+    restart_delay: Number(app.restart_delay ?? 5000),
+    port: app.port ?? "",
+    icon: app.icon ?? "",
+    envEntries: Object.entries(app.env && typeof app.env === "object" ? app.env : {}).map(
+      ([k, v], eIdx) => ({ id: `${idx}-${eIdx}`, key: String(k), value: String(v) })
+    ),
+  }));
   } catch (err) {
     parseError.value = `Dynamic JS syntax/expression in config (${err.message}). Raw JS mode is active for safety.`;
     return [];
@@ -209,9 +213,22 @@ watch(
 );
 
 function syncVisualToParent() {
+  if (parseError.value) return;
   const updated = serializeAppsToContent(draftApps.value, props.ecosystemContent || "");
   lastEmittedContent = updated;
   emit("update:ecosystemContent", updated);
+}
+
+function sortAppsByPriority() {
+  if (!Array.isArray(props.priorityList) || props.priorityList.length === 0) return;
+  const rankMap = new Map(props.priorityList.map((name, idx) => [name, idx]));
+  draftApps.value = [...draftApps.value].sort((a, b) => {
+    const rankA = rankMap.has(a.name) ? rankMap.get(a.name) : Number.MAX_SAFE_INTEGER;
+    const rankB = rankMap.has(b.name) ? rankMap.get(b.name) : Number.MAX_SAFE_INTEGER;
+    if (rankA !== rankB) return rankA - rankB;
+    return a.name.localeCompare(b.name);
+  });
+  syncVisualToParent();
 }
 
 function addNewApp() {
@@ -233,8 +250,10 @@ function addNewApp() {
   syncVisualToParent();
 }
 
-function removeApp(index) {
-  draftApps.value.splice(index, 1);
+function removeApp(targetApp) {
+  const realIdx = draftApps.value.findIndex((item) => item._key === targetApp._key);
+  if (realIdx === -1) return;
+  draftApps.value.splice(realIdx, 1);
   syncVisualToParent();
 }
 
@@ -248,19 +267,24 @@ function removeEnvRow(app, idx) {
   syncVisualToParent();
 }
 
+
 const filteredApps = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
-  return draftApps.value.filter((app) => {
+  return (draftApps.value || []).filter((app) => {
+    if (!app || typeof app !== "object") return false;
     if (selectedAppName.value && app.name !== selectedAppName.value) return false;
     if (!q) return true;
     const envMatch = (app.envEntries || []).some(
-      (e) => e.key.toLowerCase().includes(q) || e.value.toLowerCase().includes(q)
+      (e) =>
+        e &&
+        (String(e.key || "").toLowerCase().includes(q) ||
+          String(e.value || "").toLowerCase().includes(q))
     );
     return (
-      app.name.toLowerCase().includes(q) ||
-      app.script.toLowerCase().includes(q) ||
-      app.cwd.toLowerCase().includes(q) ||
-      String(app.port).toLowerCase().includes(q) ||
+      String(app.name || "").toLowerCase().includes(q) ||
+      String(app.script || "").toLowerCase().includes(q) ||
+      String(app.cwd || "").toLowerCase().includes(q) ||
+      String(app.port ?? "").toLowerCase().includes(q) ||
       envMatch
     );
   });
@@ -366,8 +390,20 @@ function jumpToApp(app) {
         </select>
 
         <button
+          v-if="mode === 'visual' && !parseError && priorityList.length"
+          @click="sortAppsByPriority"
+          type="button"
+          class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-600 dark:text-sky-300 border border-sky-500/30 transition cursor-pointer shrink-0"
+          title="Reorder apps in config to match priority list"
+        >
+          <ArrowUpDown class="w-3.5 h-3.5" />
+          Sort by Priority
+        </button>
+
+        <button
           v-if="mode === 'visual' && !parseError"
           @click="addNewApp"
+          type="button"
           class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30 transition cursor-pointer shrink-0"
         >
           <Plus class="w-3.5 h-3.5" />
@@ -376,12 +412,16 @@ function jumpToApp(app) {
       </div>
 
       <!-- Quick Jump Chips -->
-      <div v-if="draftApps.length" class="flex items-center gap-1.5 overflow-x-auto pb-1">
+      <div
+        v-if="draftApps.length"
+        class="flex items-center gap-1.5 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-400 scrollbar-track-slate-100 dark:scrollbar-thumb-slate-600 dark:scrollbar-track-slate-900 pb-1"
+      >
         <span class="text-[11px] font-mono text-slate-500 shrink-0 mr-1">Jump:</span>
         <button
           v-for="app in draftApps"
           :key="`jump-${app._key}`"
           @click="jumpToApp(app)"
+          type="button"
           class="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-slate-100 dark:bg-[#080c14] hover:bg-orange-500/15 hover:text-orange-400 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 transition shrink-0 cursor-pointer"
         >
           {{ app.name }}
@@ -404,7 +444,7 @@ function jumpToApp(app) {
       </div>
 
       <div
-        v-for="(app, idx) in filteredApps"
+        v-for="app in filteredApps"
         :key="app._key"
         :id="`eco-app-${app._key}`"
         class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10182b] overflow-hidden"
@@ -422,7 +462,8 @@ function jumpToApp(app) {
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <button
-              @click.stop="removeApp(idx)"
+              @click.stop="removeApp(app)"
+              type="button"
               class="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer"
               title="Remove app"
             >
@@ -510,6 +551,7 @@ function jumpToApp(app) {
               <span class="text-[11px] font-mono uppercase tracking-wider text-slate-500">Environment (`env`)</span>
               <button
                 @click="addEnvRow(app)"
+                type="button"
                 class="text-xs font-medium text-orange-400 hover:text-orange-300 cursor-pointer"
               >
                 + Add Variable
@@ -536,6 +578,7 @@ function jumpToApp(app) {
               />
               <button
                 @click="removeEnvRow(app, eIdx)"
+                type="button"
                 class="p-1.5 text-slate-400 hover:text-rose-400 cursor-pointer"
               >
                 <Trash2 class="w-3.5 h-3.5" />
@@ -567,6 +610,7 @@ function jumpToApp(app) {
       <div class="flex flex-wrap items-center gap-2 shrink-0">
         <button
           @click="$emit('reloadFile')"
+          type="button"
           class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
         >
           <RefreshCw class="w-3.5 h-3.5" />
@@ -575,6 +619,7 @@ function jumpToApp(app) {
 
         <button
           @click="$emit('loadTemplate')"
+          type="button"
           class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
         >
           <FileCode class="w-3.5 h-3.5" />
@@ -584,6 +629,7 @@ function jumpToApp(app) {
         <button
           @click="$emit('applyConfig')"
           :disabled="applyingEcosystem"
+          type="button"
           class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-white transition cursor-pointer"
         >
           <Play class="w-3.5 h-3.5" />
